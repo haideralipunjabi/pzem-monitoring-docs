@@ -1,0 +1,112 @@
+esphome:
+  name: pzem-inside
+  friendly_name: pzem-inside
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+# Enable logging
+logger:
+
+# Enable Home Assistant API
+api:
+  encryption:
+    key: "dummy"
+
+ota:
+  - platform: esphome
+    password: "dummy"
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  manual_ip: 
+    gateway: 192.168.1.1
+    static_ip: 192.168.1.106
+    subnet: 255.255.255.0
+    
+
+  # Enable fallback hotspot (captive portal) in case wifi connection fails
+  ap:
+    ssid: "Pzem-Demo Fallback Hotspot"
+    password: "8aOStdQ4T7RI"
+
+captive_portal:
+
+web_server:
+    
+uart:
+  rx_pin: GPIO27
+  tx_pin: GPIO14
+  baud_rate: 9600
+
+modbus:
+
+sensor:
+  - platform: pzemac
+    id: pzem4
+    address: 4
+    voltage:
+      name: "Inverter In Voltage"
+      filters: 
+        - timeout:
+            timeout: 5s
+            value: !lambda return 0; 
+    energy:
+      name: "Inverter In Energy"
+    power:
+      name: "Inverter In Power"
+    frequency:
+      name: "Inverter In Frequency"
+    power_factor:
+      name: "Inverter In Power Factor"
+    update_interval: never
+  - platform: pzemac
+    id: pzem5
+    address: 5
+    voltage:
+      name: "Inveter Out Voltage"
+      filters: 
+        - timeout:
+            timeout: 5s
+            value: !lambda return 0; 
+    energy:
+      name: "Inverter Out Energy"
+    power:
+      name: "Inverter Out Power"
+    frequency:
+      name: "Inverter Out Frequency"
+    power_factor:
+      name: "Inverter Out Power Factor"
+    update_interval: never
+
+  - platform: pzemac
+    id: pzem6
+    address: 6
+    voltage:
+      name: "House A Voltage"
+      filters: 
+        - timeout:
+            timeout: 5s
+            value: !lambda return 0; 
+    energy:
+      name: "House A Energy"
+    power:
+      name: "House A Power"
+    frequency:
+      name: "House A Frequency"
+    power_factor:
+      name: "House A Power Factor"
+    update_interval: never
+  
+interval:
+  interval: 2s
+  then:
+    - delay: 150ms
+    - lambda: "id(pzem4).update();"
+    - delay: 150ms
+    - lambda: "id(pzem5).update();"
+    - delay: 150ms
+    - lambda: "id(pzem6).update();"

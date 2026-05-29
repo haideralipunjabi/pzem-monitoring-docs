@@ -1,0 +1,27 @@
+alias: Generator Off
+description: ""
+triggers:
+  - trigger: numeric_state
+    entity_id:
+      - sensor.pzem_eth_generator_voltage
+    for:
+      hours: 0
+      minutes: 0
+      seconds: 10
+    below: 1
+conditions:
+  - condition: state
+    entity_id: input_boolean.generator_on
+    state:
+      - "on"
+actions:
+  - action: telegram_bot.send_message
+    metadata: {}
+    data:
+      message: Generator turned off
+  - action: input_boolean.turn_off
+    metadata: {}
+    target:
+      entity_id: input_boolean.generator_on
+    data: {}
+mode: single

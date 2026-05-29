@@ -1,0 +1,22 @@
+alias: Inverter Power Restored
+description: ""
+triggers:
+  - trigger: numeric_state
+    entity_id:
+      - sensor.pzem_inside_inverter_in_voltage
+    for:
+      hours: 0
+      minutes: 0
+      seconds: 1
+    above: 10
+conditions: []
+actions:
+  - action: telegram_bot.send_message
+    metadata: {}
+    data:
+      message: >
+        ✅ Inverter power restored.
+
+        Inverter delivered {{ states('sensor.pzem_inside_power_cut_consumption')
+        }} Wh this round.
+mode: single

@@ -1,0 +1,39 @@
+alias: Mains Off
+description: ""
+triggers:
+  - trigger: numeric_state
+    entity_id:
+      - sensor.pzem_eth_grid_voltage
+    for:
+      hours: 0
+      minutes: 0
+      seconds: 10
+    below: 1
+conditions:
+  - condition: state
+    entity_id: input_boolean.mains_on
+    state:
+      - "on"
+actions:
+  - action: telegram_bot.send_message
+    metadata: {}
+    data:
+      message: Power is gone
+  - action: input_datetime.set_datetime
+    metadata: {}
+    target:
+      entity_id: input_datetime.last_power_cut
+    data:
+      timestamp: "{{ now().timestamp() }}"
+  - action: utility_meter.calibrate
+    metadata: {}
+    target:
+      entity_id: sensor.pzem_inside_power_cut_consumption
+    data:
+      value: "0"
+  - action: input_boolean.turn_off
+    metadata: {}
+    target:
+      entity_id: input_boolean.mains_on
+    data: {}
+mode: single

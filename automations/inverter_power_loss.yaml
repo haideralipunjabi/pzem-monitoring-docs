@@ -1,0 +1,20 @@
+alias: Inverter Power Loss
+description: ""
+triggers:
+  - trigger: numeric_state
+    entity_id:
+      - sensor.pzem_inside_inverter_in_voltage
+    for:
+      hours: 0
+      minutes: 0
+      seconds: 1
+    below: 1
+conditions: []
+actions:
+  - action: utility_meter.calibrate
+    metadata: {}
+    target:
+      entity_id: sensor.pzem_inside_power_cut_consumption
+    data:
+      value: "0"
+mode: single

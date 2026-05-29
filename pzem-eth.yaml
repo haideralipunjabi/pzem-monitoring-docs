@@ -1,0 +1,145 @@
+esphome:
+  name: pzem-eth
+  friendly_name: pzem-eth
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+# Enable logging
+logger:
+
+# Enable Home Assistant API
+api:
+  encryption:
+    key: "dummy"
+
+ota:
+  - platform: esphome
+    password: "dummy"
+
+
+web_server:
+
+ethernet:
+  type: RTL8201
+  mdc_pin: GPIO23
+  mdio_pin: GPIO18
+  clk:
+    pin: GPIO0
+    mode: CLK_EXT_IN
+  phy_addr: 0
+  power_pin: GPIO12
+
+uart:
+  rx_pin: GPIO2
+  tx_pin: GPIO4
+  baud_rate: 9600
+
+modbus:
+
+sensor:
+  - platform: pzemac
+    id: pzem1
+    address: 1
+    current:
+      name: "Grid Current"
+    voltage:
+      name: "Grid Voltage"
+      id: pzem1_v
+      filters: 
+        - timeout:
+            timeout: 5s
+            value: !lambda return 0; 
+    energy:
+      name: "Grid Energy"
+    power:
+      name: "Grid Power"
+      id: pzem1_w
+    frequency:
+      name: "Grid Frequency"
+    power_factor:
+      name: "Grid Power Factor"
+    update_interval: never
+  
+  - platform: pzemac
+    id: pzem2
+    address: 2
+    current:
+      name: "Servo Current"
+    voltage:
+      name: "Servo Voltage" 
+      id: pzem2_v
+      filters: 
+        - timeout:
+            timeout: 5s
+            value: !lambda return 0; 
+    energy:
+      name: "Servo Energy"
+    power:
+      name: "Servo Power"
+      id: pzem2_w
+    frequency:
+      name: "Servo Frequency"
+    power_factor: 
+      name: "Servo Power Factor"
+    update_interval: never
+
+  - platform: pzemac
+    id: pzem3
+    address: 3
+    current:
+      name: "Generator Current"
+    voltage:
+      name: "Generator Voltage" 
+      id: pzem3_v
+      filters: 
+        - timeout:
+            timeout: 5s
+            value: !lambda return 0; 
+    energy:
+      name: "Generator Energy"
+    power:
+      name: "Generator Power"
+      id: pzem3_w
+    frequency:
+      name: "Generator Frequency"
+    power_factor: 
+      name: "Generator Power Factor"
+    update_interval: never
+
+interval:
+  interval: 1s
+  then: 
+    - delay: 100ms
+    - lambda: "id(pzem1).update();"
+    - delay: 100ms
+    - lambda: "id(pzem2).update();"
+    - delay: 100ms
+    - lambda: "id(pzem3).update();"
+
+spi:
+  clk_pin: GPIO03
+  mosi_pin: GPIO05
+
+display:
+  - platform: max7219
+    cs_pin: GPIO01
+    num_chips: 3     # Keep this as 3 for your three chained screens
+    lambda: |-
+        auto format_power = [&](int pos, float v, float w) {
+        if (std::isnan(v) || v <= 0) {
+          it.print(pos, "        ");
+          return;
+        }
+        if (w >= 10000) {
+          it.printf(pos, "%5.1f%.1fh", v, w / 1000.0f);
+        } else {
+          // Under 1kW: show as integer watts (0-999)
+          it.printf(pos, "%5.1f%.1f", v, w);
+        }
+        };
+        format_power(0,  id(pzem3_v).state, id(pzem3_w).state);  // Generator
+        format_power(8,  id(pzem2_v).state, id(pzem2_w).state);  // Servo
+        format_power(16, id(pzem1_v).state, id(pzem1_w).state);  // Grid
