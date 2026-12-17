@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="42%" r="70%">
+      <stop offset="0" stop-color="#1d2a5c"/>
+      <stop offset="0.55" stop-color="#0f1638"/>
+      <stop offset="1" stop-color="#070a1c"/>
+    </radialGradient>
+    <linearGradient id="bolt" x1="0" y1="0" x2="0.35" y2="1">
+      <stop offset="0" stop-color="#fff6c2"/>
+      <stop offset="0.35" stop-color="#ffd23f"/>
+      <stop offset="1" stop-color="#ff8a00"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3ee8ff"/>
+      <stop offset="1" stop-color="#7b5cff"/>
+    </linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="14" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="softglow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="5" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <clipPath id="disc"><circle cx="256" cy="256" r="256"/></clipPath>
+  </defs>
+
+  <rect width="512" height="512" fill="url(#bg)"/>
+
+  <g clip-path="url(#disc)">
+    <!-- faint grid, like a meter's display -->
+    <g stroke="#2a3a7a" stroke-width="1" opacity="0.45">
+      <path d="M0 96H512M0 160H512M0 224H512M0 288H512M0 352H512M0 416H512"/>
+      <path d="M96 0V512M160 0V512M224 0V512M288 0V512M352 0V512M416 0V512"/>
+    </g>
+
+    <!-- AC waveform running behind, cut flat in the middle: a power cut -->
+    <path d="M-10 300 C 20 250, 50 250, 80 300 S 140 350, 170 300 L 342 300 C 372 250, 402 250, 432 300 S 492 350, 522 300"
+          fill="none" stroke="url(#ring)" stroke-width="7" stroke-linecap="round" opacity="0.85" filter="url(#softglow)"/>
+  </g>
+
+  <!-- monitoring ring with tick marks -->
+  <circle cx="256" cy="256" r="196" fill="none" stroke="url(#ring)" stroke-width="10" opacity="0.9" filter="url(#softglow)"/>
+  <g stroke="#9fd8ff" stroke-width="4" stroke-linecap="round" opacity="0.75">
+    <path d="M256 44v18M256 450v18M44 256h18M450 256h18"/>
+    <path d="M106 106l12 12M394 394l12 12M406 106l-12 12M118 394l-12 12"/>
+  </g>
+  <!-- status dot on the ring -->
+  <circle cx="394.6" cy="117.4" r="13" fill="#3dff8f" filter="url(#softglow)"/>
+
+  <!-- lightning bolt -->
+  <path d="M284 92 L170 280 H246 L218 420 L346 214 H266 Z"
+        fill="url(#bolt)" stroke="#fff3b0" stroke-width="5" stroke-linejoin="round" filter="url(#glow)"/>
+</svg>

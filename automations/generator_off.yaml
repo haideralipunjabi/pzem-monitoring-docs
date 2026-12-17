@@ -1,27 +1,26 @@
 alias: Generator Off
-description: ""
+description: Driven by pzem-eth's Generator Running. Only keeps the input_boolean.generator_on
+  latch in step (also at HA start); the Telegram message is sent by the Supabase power
+  log.
 triggers:
-  - trigger: numeric_state
-    entity_id:
-      - sensor.pzem_eth_generator_voltage
-    for:
-      hours: 0
-      minutes: 0
-      seconds: 10
-    below: 1
+- trigger: state
+  entity_id: binary_sensor.outdoor_pzem_eth_generator_running
+  from: 'on'
+  to: 'off'
+- trigger: homeassistant
+  event: start
+- trigger: event
+  event_type: automation_reloaded
 conditions:
-  - condition: state
-    entity_id: input_boolean.generator_on
-    state:
-      - "on"
+- condition: state
+  entity_id: binary_sensor.outdoor_pzem_eth_generator_running
+  state: 'off'
+- condition: state
+  entity_id: input_boolean.generator_on
+  state: 'on'
 actions:
-  - action: telegram_bot.send_message
-    metadata: {}
-    data:
-      message: Generator turned off
-  - action: input_boolean.turn_off
-    metadata: {}
-    target:
-      entity_id: input_boolean.generator_on
-    data: {}
+- action: input_boolean.turn_off
+  target:
+    entity_id: input_boolean.generator_on
 mode: single
+

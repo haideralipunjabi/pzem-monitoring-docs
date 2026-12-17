@@ -1,6 +1,8 @@
 esphome:
   name: pzem-inside
   friendly_name: pzem-inside
+  includes:
+    - power_events.h
 
 esp32:
   board: esp32dev
@@ -26,12 +28,13 @@ wifi:
     gateway: 192.168.1.1
     static_ip: 192.168.1.106
     subnet: 255.255.255.0
+    dns1: 192.168.1.1   # needed for the Supabase hostname
     
 
   # Enable fallback hotspot (captive portal) in case wifi connection fails
   ap:
     ssid: "Pzem-Demo Fallback Hotspot"
-    password: "8aOStdQ4T7RI"
+    password: "dummy"
 
 captive_portal:
 
@@ -45,19 +48,47 @@ uart:
 modbus:
 
 sensor:
+  - platform: template
+    name: "Power Log Queue"
+    icon: mdi:tray-full
+    entity_category: diagnostic
+    accuracy_decimals: 0
+    update_interval: 30s
+    lambda: "return power_events::st().queue.size();"
+
+  - platform: template
+    name: "Power Log Last Status"
+    icon: mdi:cloud-check
+    entity_category: diagnostic
+    accuracy_decimals: 0
+    update_interval: 30s
+    lambda: "return power_events::st().last_status;"
+
   - platform: pzemac
     id: pzem4
     address: 4
     voltage:
       name: "Inverter In Voltage"
+      id: pzem4_v
       filters: 
         - timeout:
             timeout: 5s
             value: !lambda return 0; 
+        - clamp:
+            min_value: 0
+            max_value: 400
+            ignore_out_of_range: true
     energy:
       name: "Inverter In Energy"
+      id: pzem4_e
     power:
       name: "Inverter In Power"
+      id: pzem4_w
+      filters:
+        - clamp:
+            min_value: 0
+            max_value: 20000
+            ignore_out_of_range: true
     frequency:
       name: "Inverter In Frequency"
     power_factor:
@@ -68,14 +99,26 @@ sensor:
     address: 5
     voltage:
       name: "Inveter Out Voltage"
+      id: pzem5_v
       filters: 
         - timeout:
             timeout: 5s
             value: !lambda return 0; 
+        - clamp:
+            min_value: 0
+            max_value: 400
+            ignore_out_of_range: true
     energy:
       name: "Inverter Out Energy"
+      id: pzem5_e
     power:
       name: "Inverter Out Power"
+      id: pzem5_w
+      filters: 
+        - clamp:
+            min_value: 0
+            max_value: 20000
+            ignore_out_of_range: true
     frequency:
       name: "Inverter Out Frequency"
     power_factor:
@@ -91,10 +134,19 @@ sensor:
         - timeout:
             timeout: 5s
             value: !lambda return 0; 
+        - clamp:
+            min_value: 0
+            max_value: 400
+            ignore_out_of_range: true
     energy:
       name: "House A Energy"
     power:
       name: "House A Power"
+      filters: 
+        - clamp:
+            min_value: 0
+            max_value: 20000
+            ignore_out_of_range: true
     frequency:
       name: "House A Frequency"
     power_factor:
@@ -102,11 +154,96 @@ sensor:
     update_interval: never
   
 interval:
-  interval: 2s
-  then:
-    - delay: 150ms
-    - lambda: "id(pzem4).update();"
-    - delay: 150ms
-    - lambda: "id(pzem5).update();"
-    - delay: 150ms
-    - lambda: "id(pzem6).update();"
+  - interval: 2s
+    then:
+      - delay: 150ms
+      - lambda: "id(pzem4).update();"
+      - delay: 150ms
+      - lambda: "id(pzem5).update();"
+      - delay: 150ms
+      - lambda: "id(pzem6).update();"
+
+  # ---- Power event log: push queued events to Supabase (see power_events.h)
+  - interval: 2s
+    then:
+      - if:
+          condition:
+            lambda: "return power_events::should_send();"
+          then:
+            - http_request.post:
+                url: !secret power_log_url
+                request_headers:
+                  apikey: !secret power_log_apikey
+                  x-power-token: !secret power_log_token
+                  Content-Type: application/json
+                  Prefer: return=minimal
+                body: !lambda 'return power_events::body("pzem-inside");'
+                on_response:
+                  then:
+                    - lambda: "power_events::done(response->status_code);"
+                on_error:
+                  then:
+                    - lambda: "power_events::done(-1);"
+
+button:
+  - platform: template
+    on_press: 
+      then: 
+        - pzemac.reset_energy: pzem4
+    name: "Reset Inverter In Energy"
+    id: reset_pzem4
+  - platform: template
+    on_press: 
+      then: 
+        - pzemac.reset_energy: pzem5
+    name: "Reset Inverter Out Energy"
+    id: reset_pzem5
+  - platform: template
+    on_press: 
+      then: 
+        - pzemac.reset_energy: pzem6
+    name: "Reset House A Energy"
+    id: reset_pzem6
+
+# ---- Power event log ------------------------------------------------------------
+# Inverter input is downstream of grid + generator, so it lets the database tell a
+# real grid cut from pzem-eth's meter bus going silent (see power-log/README.md).
+# A PZEM is powered by the line it measures: a dead line stops answering and the 5 s
+# timeout filter reads 0 V. OFF is noticed ~15 s late (timeout + delayed_off); that lag
+# is subtracted from the event time.
+
+http_request:
+  timeout: 8s
+  verify_ssl: true
+
+binary_sensor:
+  - platform: template
+    id: inverter_in_present
+    name: "Inverter Input Present"
+    device_class: power
+    lambda: |-
+      float v = id(pzem4_v).state;
+      // No reading yet: the line was dead since boot, so after 30 s call it off.
+      if (std::isnan(v)) return millis() > 30000 ? optional<bool>(false) : optional<bool>{};
+      return v > 10;
+    filters:
+      - delayed_on: 1s
+      - delayed_off: 10s
+    trigger_on_initial_state: true   # log the state found at boot too
+    on_state:
+      - lambda: 'power_events::push("inverter_in", x, x ? 1.0f : 15.0f, id(pzem4_v).state, id(pzem4_w).state, id(pzem4_e).state);'
+
+  - platform: template
+    id: inverter_out_present
+    name: "Inverter Output Present"
+    device_class: power
+    lambda: |-
+      float v = id(pzem5_v).state;
+      if (std::isnan(v)) return millis() > 30000 ? optional<bool>(false) : optional<bool>{};
+      return v > 10;
+    filters:
+      - delayed_on: 1s
+      - delayed_off: 10s
+    trigger_on_initial_state: true
+    on_state:
+      - lambda: 'power_events::push("inverter_out", x, x ? 1.0f : 15.0f, id(pzem5_v).state, id(pzem5_w).state, id(pzem5_e).state);'

@@ -12,23 +12,19 @@ Automations monitor PZEM sensor values and react when thresholds are crossed. Th
 
 **File:** `automations/mains_on.yaml`
 
-**Trigger:** Grid voltage rises above 10V for 1 second  
-**Action:** 
+**Trigger:** `binary_sensor.mains_power` turns on (for 1 second), HA start, or automations reloaded
+**Condition:** Mains Power is on and `input_boolean.mains_on` is OFF
+**Action:**
 - Sets `input_boolean.mains_on` to ON
-- Sends Telegram message with power cut duration and daily stats
 
 **What it does:**
-- Detects when main power is restored after a blackout
-- Calculates how long the last power cut lasted using `input_datetime.last_power_cut`
-- Reports daily totals (duration and count) using History Stats helpers
-- Uses template to format duration nicely (e.g., "2h 15m")
+- Keeps the `mains_on` latch in step. Running at HA start catches a restore that happened while HA was down.
+- The "power back" Telegram message (cut length, today's totals) is sent by the Supabase power
+  log, not by HA, so it arrives even while HA is down. See [power-log/README.md](power-log/README.md).
 
 **Dependencies:**
-- `sensor.pzem_eth_grid_voltage` (must be updating)
+- `binary_sensor.mains_power` (template, see README helper 14)
 - `input_boolean.mains_on` (helper)
-- `input_datetime.last_power_cut` (timestamp)
-- `sensor.daily_power_cuts` (History Stats)
-- `sensor.daily_power_cuts_duration` (History Stats)
 
 ---
 
@@ -36,22 +32,26 @@ Automations monitor PZEM sensor values and react when thresholds are crossed. Th
 
 **File:** `automations/mains_off.yaml`
 
-**Trigger:** Grid voltage drops below 1V for 10 seconds  
-**Condition:** `input_boolean.mains_on` must be ON (already detected as online)  
+**Trigger:** `binary_sensor.mains_power` turns off (for 10 seconds), HA start, or automations reloaded
+**Conditions:**
+- Mains Power is off and `input_boolean.mains_on` is ON
+- Servo output voltage is also gone (not a number or below 1 V)
+
 **Actions:**
-- Sends Telegram notification: "Power is gone"
-- Records current timestamp in `input_datetime.last_power_cut`
+- Records the current time in `input_datetime.last_power_cut`
 - Resets `sensor.pzem_inside_power_cut_consumption` to 0 (utility meter calibration)
 - Sets `input_boolean.mains_on` to OFF
+- Sends a Telegram message: "Power cut. Battery 72% · about 3h of backup."
 
 **What it does:**
-- Detects main power loss (blackout)
-- Starts tracking energy consumed by inverter during the outage
-- Saves timestamp so `Mains On` automation can calculate duration
+- Detects main power loss using the cross-checked Mains Power sensor, so a stalled meter bus
+  doesn't raise a false alarm
+- Starts tracking energy consumed by the inverter during the outage
+- Its message is kept alongside the Supabase bot's "Power cut" message because it adds battery %
+  and backup time
 
 **Why 10 second delay:**
 - Avoids false triggers from momentary voltage dips
-- Ensures sustained outage before recording
 
 ---
 
@@ -59,15 +59,16 @@ Automations monitor PZEM sensor values and react when thresholds are crossed. Th
 
 **File:** `automations/generator_on.yaml`
 
-**Trigger:** Generator voltage rises above 10V for 1 second  
-**Condition:** `input_boolean.generator_on` must be OFF  
+**Trigger:** `binary_sensor.outdoor_pzem_eth_generator_running` turns on, HA start, or automations reloaded
+**Condition:** Generator Running is on and `input_boolean.generator_on` is OFF
 **Actions:**
 - Sets `input_boolean.generator_on` to ON
-- Sends Telegram: "Generator turned on"
 
 **What it does:**
-- Detects when diesel generator starts running
-- Used by Inverter Battery Energy template to count generator power as "charging"
+- Generator Running is decided on pzem-eth (voltage > 10 V for 1 s), which also logs it to Supabase
+- Keeps the `generator_on` latch in step. It's used by Mains Power and the Inverter Battery Energy
+  template, and holds the last known state while pzem-eth is offline.
+- The "Generator started" Telegram message is sent by the Supabase power log
 
 ---
 
@@ -75,15 +76,15 @@ Automations monitor PZEM sensor values and react when thresholds are crossed. Th
 
 **File:** `automations/generator_off.yaml`
 
-**Trigger:** Generator voltage drops below 1V for 10 seconds  
-**Condition:** `input_boolean.generator_on` must be ON  
+**Trigger:** `binary_sensor.outdoor_pzem_eth_generator_running` turns off, HA start, or automations reloaded
+**Condition:** Generator Running is off and `input_boolean.generator_on` is ON
 **Actions:**
 - Sets `input_boolean.generator_on` to OFF
-- Sends Telegram: "Generator turned off"
 
 **What it does:**
-- Detects when generator stops
-- Tells battery template that active charging has stopped
+- Generator Running turns off on pzem-eth after 10 s without generator voltage
+- Tells the battery template that charging from the generator has stopped
+- The "Generator stopped after 44m" Telegram message is sent by the Supabase power log
 
 ---
 
@@ -152,8 +153,6 @@ Check:
 2. Check bot token and chat ID are correct
 3. Test service call from Developer Tools
 
-### Weird timestamp calculations in Mains On
-If duration shows incorrect values:
-1. Verify `input_datetime.last_power_cut` was set by Mains Off automation
-2. Check Home Assistant system time is correct
-3. Look at template in `automations/mains_on.yaml` for calculation logic
+### Power back / generator messages missing
+These come from Supabase, not HA. Check the ESPs' **Power Log Last Status** sensors (200 = OK),
+then the troubleshooting section in [README.md](README.md#power-log-events-not-reaching-supabase).

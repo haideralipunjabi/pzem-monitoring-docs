@@ -1,44 +1,31 @@
 alias: Mains On
-description: ""
+description: Driven by binary_sensor.mains_power (PZEM ETH, falls back to PZEM Inside).
+  Only keeps the input_boolean.mains_on latch in step; the 'power back' Telegram message
+  is sent by the Supabase power log (works while HA is down).
 triggers:
-  - trigger: numeric_state
-    entity_id:
-      - sensor.pzem_eth_grid_voltage
-    for:
-      hours: 0
-      minutes: 0
-      seconds: 1
-    above: 10
+- trigger: state
+  entity_id:
+  - binary_sensor.mains_power
+  to: 'on'
+  for:
+    hours: 0
+    minutes: 0
+    seconds: 1
+- trigger: homeassistant
+  event: start
+- trigger: event
+  event_type: automation_reloaded
 conditions:
-  - condition: state
-    entity_id: input_boolean.mains_on
-    state:
-      - "off"
+- condition: state
+  entity_id: binary_sensor.mains_power
+  state: 'on'
+- condition: state
+  entity_id: input_boolean.mains_on
+  state:
+  - 'off'
 actions:
-  - action: telegram_bot.send_message
-    metadata: {}
-    data:
-      message: >-
-        {% set secs = (now().timestamp() -
-        state_attr('input_datetime.last_power_cut', 'timestamp')) | int %}
-          {% set h = secs // 3600 %}
-          {% set m = (secs % 3600) // 60 %}
-          {% set s = secs % 60 %}
-          {% set total_min = (states('sensor.daily_power_cuts_duration') | float(0) * 60) | round(0) | int %}
-          {% set dh = total_min // 60 %}
-          {% set dm = total_min % 60 %}
-        ✅ Power restored.
-
-        This cut lasted {% if h > 0 %}{{ h }}h {{ m }}m{% elif m > 0 %}{{ m }}m
-        {{ s }}s{% else %}{{ s }}s{% endif %}.
-
-        Today so far:
-
-        {% if dh > 0 %}{{ dh }}h {{ dm }}m{% else %}{{ dm }}m{% endif %} across
-        {{ states('sensor.daily_power_cuts') }} cuts.
-  - action: input_boolean.turn_on
-    metadata: {}
-    target:
-      entity_id: input_boolean.mains_on
-    data: {}
+- action: input_boolean.turn_on
+  target:
+    entity_id: input_boolean.mains_on
 mode: single
+

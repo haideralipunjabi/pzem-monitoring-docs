@@ -8,6 +8,7 @@ I have 6 PZEM 004Ts installed in two places. Inside and Outside my House.
 ## Table of Contents
 - [Inside Setup](#inside-setup)
 - [Outside Setup](#outside-setup)
+- [Power Event Log](#power-event-log-supabase) - **Power cuts logged even while Home Assistant is down**
 - [Helpers](#home-assistant-helpers)
 - [Setup Guide](#setup-guide) - **Start here if setting up a new instance**
 - [Architecture](#architecture--data-flow)
@@ -35,12 +36,50 @@ I have also connected 3 [MAX7219 7-Segement Displays](https://robu.in/product/ma
 ### Wiring Diagram
 ![wiring diagram](/wiriring_diagram.png)
 
+## Power Event Log (Supabase)
+Full details, design reasoning and credits: [power-log/README.md](/power-log/README.md)
+*(Built with [Claude Code](https://claude.com/claude-code) in December 2026.)*
+
+Home Assistant used to be the only thing watching the meters, so a power cut while HA was off,
+restarting or unreachable went unrecorded. Now both ESPs decide grid / generator / inverter
+on-off **themselves** and push each change to a free [Supabase](https://supabase.com) Postgres
+database. HA reads the history back from there.
+
+```
+pzem-eth ───┐ state change ─► RAM queue ──HTTPS──► Supabase ──► Telegram bot (pg_net)
+pzem-inside ┘               (retries until saved)     │
+                                                      └──► Home Assistant (SQL integration)
+```
+
+- **On the ESPs:** template binary sensors *Grid Present*, *Servo Output Present*,
+  *Generator Running* (pzem-eth) and *Inverter Input Present* / *Inverter Output Present*
+  (pzem-inside). Each change is queued in RAM (up to 500 events) and posted to Supabase. It stays
+  queued until Supabase confirms, so nothing is lost while HA, the internet or Supabase is down.
+  Event times come from the ESP's uptime, so no clock is needed and late events keep their real time.
+  The queue and sender are in [power-log/esphome/power_events.h](/power-log/esphome/power_events.h).
+- **In Supabase:** [schema.sql](/power-log/supabase/schema.sql),
+  [002_mains.sql](/power-log/supabase/002_mains.sql) and
+  [003_telegram.sql](/power-log/supabase/003_telegram.sql). They add the event tables, an ingest
+  function protected by a token, a derived **`mains`** timeline that applies the same false-0 V
+  cross-check as the *Mains Power* helper below, daily summaries, and a read-only role for HA.
+- **Alerts:** Supabase itself sends power cut / power back / generator started / stopped to the
+  Telegram group through a dedicated bot, so alerts go out even while HA is down. Late events say
+  how long ago they happened.
+- **In Home Assistant:** SQL sensors `sensor.power_log_grid_cuts_today`,
+  `sensor.power_log_grid_cut_minutes_today`, `sensor.power_log_last_grid_cut`,
+  `sensor.power_log_generator_runs_today`, `sensor.power_log_generator_minutes_today` and
+  `sensor.power_log_online`. They replace the old History Stats helpers.
+
 ## Home Assistant Helpers 
 ### 1. Mains On - Sensor to check if you have electricity.   
 Type: Input Boolean.  
 
 ### 2. Generator On - Sensor to check if generator is running.
 Type: Input Boolean.  
+
+> **Helpers 3 and 4 are retired (disabled since 2026-12-18).** They only counted cuts HA was up to
+> see. Use `sensor.power_log_grid_cuts_today` and `sensor.power_log_grid_cut_minutes_today` from the
+> [Power Event Log](#power-event-log-supabase) instead.
 
 ### 3. Daily Power Cuts - Number of Cuts in a Day.  
 Type: History Stats.  
@@ -135,6 +174,7 @@ Type: Input Boolean.
 
 ### 12. Last Power Cut - Timestamp of the last power cut occurrence.
 Type: Input Datetime.
+Set by *Mains Off*. It's a fallback now: `sensor.power_log_last_grid_cut` also has cuts HA missed.
 
 ### 13. Inverter Capacity - Percentage Value of Inverter Battery Energy
 Type: Template > Sensor.  
@@ -145,6 +185,55 @@ Device: pzem-inside.
 Template: 
 ```
 {{ ((float(states("sensor.inverter_battery_energy"))) * 100 / float(states("input_number.inverter_usable_capacity"))) | round(2) }}
+```
+
+### 14. Mains Power - Is there grid power, cross-checked against the inverter input.
+Type: Template > Binary Sensor (in `configuration.yaml`).
+Drives *Mains On* / *Mains Off*. A PZEM is powered by the line it measures, so pzem-eth reads 0 V
+both in a real cut and when its Modbus bus stalls. If the grid reads 0 V but the inverter input
+(pzem-inside) still has power while the generator is off, the reading is treated as false. If
+pzem-eth is unavailable it falls back to the inverter input.
+```yaml
+template:
+  - binary_sensor:
+      - name: "Mains Power"
+        unique_id: mains_power
+        device_class: power
+        state: >
+          {% set grid = states('sensor.pzem_eth_grid_voltage') %}
+          {% set inv = states('sensor.pzem_inside_inverter_in_voltage') %}
+          {% set gen_on = is_state('input_boolean.generator_on', 'on') %}
+          {% set prev = this.state == 'on' %}
+          {% if grid | is_number %}
+            {% set v = grid | float %}
+            {% if v > 10 %}
+              true
+            {% elif v < 1 %}
+              {{ inv | is_number and inv | float > 10 and not gen_on }}
+            {% else %}
+              {{ prev }}
+            {% endif %}
+          {% elif inv | is_number %}
+            {% set v = inv | float %}
+            {% if v < 1 %}
+              false
+            {% elif v > 10 and not is_state('input_boolean.generator_on', 'on') %}
+              true
+            {% else %}
+              {{ prev }}
+            {% endif %}
+          {% else %}
+            {{ prev }}
+          {% endif %}
+        attributes:
+          source: >
+            {% set grid = states('sensor.pzem_eth_grid_voltage') %}
+            {% set inv = states('sensor.pzem_inside_inverter_in_voltage') %}
+            {% if grid | is_number and grid | float < 1 and inv | is_number and inv | float > 10
+                  and not is_state('input_boolean.generator_on', 'on') %}pzem_inside_override
+            {% elif grid | is_number %}pzem_eth
+            {% elif states('sensor.pzem_inside_inverter_in_voltage') | is_number %}pzem_inside_fallback
+            {% else %}none{% endif %}
 ```
 
 ## Setup Guide
@@ -186,12 +275,11 @@ Go to **Settings → Devices & Services → Helpers** and create these manually 
 **Input Datetime:**
 1. `input_datetime.last_power_cut` - Leave empty initially
 
-**History Stats:**
-1. `sensor.daily_power_cuts` - Entity: `input_boolean.mains_on`, State filter: Off, Type: Count
-2. `sensor.daily_power_cuts_duration` - Entity: `input_boolean.mains_on`, State filter: Off, Type: Time
+**History Stats:** not needed any more. Daily cut count and duration come from the power log
+SQL sensors (Step 6).
 
 **Template Sensors (add to `configuration.yaml`):**
-- Inverter Only, Servo Only, Inverter Battery Energy, Inverter Capacity (see helpers section)
+- Inverter Only, Servo Only, Inverter Battery Energy, Inverter Capacity, Mains Power (see helpers section)
 
 ### Step 3: Create Utility Meter
 
@@ -212,6 +300,18 @@ If using Telegram notifications:
 2. Configure in Home Assistant: **Settings → Devices & Services → Create Integration → Telegram**
 3. Update automation `data.message` values if needed
 
+### Step 6: Power Event Log (Supabase)
+
+Follow [power-log/README.md](/power-log/README.md). In short:
+1. Create a free Supabase project, and keep the Data API and RLS-on-new-tables enabled.
+2. In the SQL Editor run `schema.sql` (fill in `:INGEST_TOKEN` and `:HA_PASSWORD`), then
+   `002_mains.sql`, then `003_telegram.sql` (fill in your bot token and chat ID).
+3. Add `power_log_url`, `power_log_apikey` (publishable key) and `power_log_token` to ESPHome
+   `secrets.yaml`, put `power_events.h` next to the device YAMLs, and flash both ESPs. A static-IP
+   ESP needs `dns1` set so it can resolve Supabase.
+4. Add the SQL sensors in HA (Settings → Devices & services → SQL). Use the **Session pooler**
+   address with the `ha_reader.<project-ref>` user.
+
 ---
 
 ## Architecture & Data Flow
@@ -228,6 +328,14 @@ Template Sensors (calculated: inverter_only, servo_only, capacity %)
 Automations (trigger on thresholds)
     ↓
 Actions (notifications, utility meter calibration, state updates)
+```
+
+Running in parallel, and independent of Home Assistant:
+
+```
+ESPHome binary sensors (on the ESPs) → Supabase power log → Telegram alerts
+                                               ↓
+                              Home Assistant SQL sensors (daily cuts, generator runtime)
 ```
 
 **Key Entities:**
@@ -288,6 +396,19 @@ Actions (notifications, utility meter calibration, state updates)
 - Restart the Lily Go device
 - Verify static IP in config matches your network
 
+### Power log: events not reaching Supabase
+Check each ESP's diagnostic sensors **Power Log Queue** and **Power Log Last Status**:
+- Queue growing, status `-1`: no reply at all (DNS, network or TLS). With a static IP, set `dns1`.
+  The log shows `couldn't get hostname` when DNS is the problem.
+- Status `401` / `403`: wrong publishable key or `power_log_token`.
+- Status `400`: the database rejected the batch, for example an unknown source. Run the latest migration.
+- Status `200` and queue `0`: working. `sensor.power_log_online` shows whether pzem-eth reported
+  in the last 3 minutes.
+
+### pzem-eth offline after an OTA update
+An OTA reboot is a soft reset, and the T-ETH Lite's Ethernet sometimes doesn't come back from it.
+If it isn't back on the network a minute after flashing, cut its power for 10 seconds.
+
 ### Power consumption calculations seem wrong
 **Cause:** Inverter/Servo template math includes stale sensor values  
 **Fix:**
@@ -301,5 +422,7 @@ Actions (notifications, utility meter calibration, state updates)
 
 - **Charge efficiency (0.85):** Accounts for inverter/battery losses. Adjust if your system differs.
 - **1-minute interval:** Inverter Battery Energy updates every minute or when mains state changes. Increases accuracy with longer intervals.
-- **History Stats:** Only count state changes (0→1, 1→0). If state doesn't change, it won't be counted.
+- **Power log vs. History Stats:** the old History Stats helpers only saw cuts while HA was running.
+  The power log counts every cut, uses the same false-0 V cross-check as *Mains Power*, and fills in
+  late events once the ESPs deliver them.
 - **Utility Meter:** Automatically calibrates to 0 when power cuts start (inverter_power_loss automation)
